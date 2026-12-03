@@ -1,0 +1,36 @@
+name: Post-quantum signature pilot
+
+on:
+  push:
+    branches: [codex/pq-dual-signing-pilot]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-pq-signature:
+    name: Verify detached ML-DSA-65 signature
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the signature over the pushed commit
+        shell: bash
+        env:
+          PQ_PUBLIC_KEY: ${{ vars.PQ_DUAL_SIGNING_PILOT_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          : "${PQ_PUBLIC_KEY:?Configure the pilot public key in repository variables}"
+          verify_dir="$(mktemp -d "${RUNNER_TEMP}/pq-signing.XXXXXX")"
+          notes_ref=refs/notes/codex/pq-dual-signing-pilot
+
+          git init --quiet --bare "$verify_dir/repo"
+          git -C "$verify_dir/repo" fetch --quiet --no-tags --depth=1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA" "$notes_ref:$notes_ref"
+          git -C "$verify_dir/repo" cat-file commit "$GITHUB_SHA" > "$verify_dir/commit"
+          git -C "$verify_dir/repo" notes --ref="$notes_ref" show "$GITHUB_SHA" > "$verify_dir/signature.b64"
+
+          printf '%s\n' "$PQ_PUBLIC_KEY" > "$verify_dir/public.pem"
+          openssl base64 -d -in "$verify_dir/signature.b64" -out "$verify_dir/signature"
+          openssl pkeyutl -verify -pubin -inkey "$verify_dir/public.pem" \
+            -pkeyopt context-string:gnazar.io-git-commit-pilot-v1 \
+            -in "$verify_dir/commit" -sigfile "$verify_dir/signature"
